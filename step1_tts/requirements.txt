@@ -1,0 +1,4 @@
+pyttsx3>=2.90
+gTTS>=2.5
+pygame>=2.5
+pytest>=8.0
