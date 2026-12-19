@@ -1,0 +1,12 @@
+# One test sentence per line:  language|sentence      (lines starting with # are ignored)
+# Numbers are written as words so every service spells them the same way.
+en|Hello, my name is Mitra and I am your voice assistant.
+en|What is the weather like in Mumbai today?
+en|Please set a reminder for my meeting tomorrow at ten thirty.
+en|The quick brown fox jumps over the lazy dog.
+en|Can you tell me a short joke about computers?
+hi|नमस्ते, मेरा नाम मित्र है और मैं आपका वॉइस असिस्टेंट हूँ।
+hi|आज मुंबई में मौसम कैसा है?
+hi|कृपया कल सुबह दस बजे की मीटिंग के लिए रिमाइंडर लगाइए।
+hi|मुझे कंप्यूटर के बारे में एक छोटा सा चुटकुला सुनाइए।
+hi|भारत की राजधानी नई दिल्ली है।
