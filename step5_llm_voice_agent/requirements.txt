@@ -1,0 +1,9 @@
+
+SpeechRecognition>=3.10
+PyAudio>=0.2.14
+pyttsx3>=2.90
+gTTS>=2.5
+pygame>=2.5
+google-genai>=1.0
+python-dotenv>=1.0
+pytest>=8.0
