@@ -1,0 +1,21 @@
+# n8n for the voice assistant.      Start:  docker compose up -d        Open:  http://localhost:5678
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.18      # pinned; you may use :latest
+    container_name: voice-assistant-n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Asia/Kolkata
+      - TZ=Asia/Kolkata
+      - WEBHOOK_URL=http://localhost:5678/
+      - N8N_SECURE_COOKIE=false                  # plain http on localhost; remove behind https
+      - N8N_RESTRICT_FILE_ACCESS_TO=/home/node/.n8n-files   # the only folder workflows may write to
+    volumes:
+      - n8n_data:/home/node/.n8n                 # workflows, credentials, execution history
+      - ./n8n-files:/home/node/.n8n-files        # conversations.jsonl appears here on your computer
+      - ./workflow:/workflows:ro                 # the workflow file, for the CLI import
+
+volumes:
+  n8n_data:

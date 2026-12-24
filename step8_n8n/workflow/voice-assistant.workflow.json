@@ -1,0 +1,610 @@
+{
+  "name": "Voice Assistant",
+  "nodes": [
+    {
+      "id": "note-setup",
+      "name": "Note note-setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## Setup (3 clicks)\n1. Create credential **Header Auth** named *Gemini API key*: Name `x-goog-api-key`, Value = your Gemini API key.\n2. Create **Header Auth** named *Voice API webhook secret*: Name `X-Webhook-Secret`, Value = the same secret as N8N_WEBHOOK_SECRET in the API's .env.\n3. In *Send notification* paste your Slack (or Discord + `/slack`) webhook URL.\n\nThen **Publish** the workflow.",
+        "width": 560,
+        "height": 250,
+        "color": 5
+      }
+    },
+    {
+      "id": "note-flow",
+      "name": "Note note-flow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        580,
+        -260
+      ],
+      "parameters": {
+        "content": "## Flow\nWebhook receives the transcript -> Gemini decides (JSON) -> branch:\n- **get_weather**: look up the city, then Gemini phrases the answer\n- **send_message**: post to Slack/Discord\n- **none**: answer directly\n-> reply goes back to the FastAPI service -> the turn is appended to `conversations.jsonl`.",
+        "width": 700,
+        "height": 250,
+        "color": 4
+      }
+    },
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voice-assistant",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "webhook-secret",
+          "name": "Voice API webhook secret"
+        }
+      },
+      "webhookId": "6f1d2b6c-7a1e-4c55-9f3a-voiceassist01"
+    },
+    {
+      "id": "prepare",
+      "name": "Prepare decision request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Prepare the first Gemini request.\nconst ASSISTANT_NAME = 'Mitra';\nconst MODEL = 'gemini-3.5-flash-lite';\nconst MAX_TOKENS = 300;\nconst DEFAULT_CITY = 'Delhi';\nconst MAX_HISTORY = 10;\n\nconst body = $input.first().json.body || {};\nconst message = String(body.message || '').trim();\n\nif (!message) {\n  throw new Error('The request body needs a \"message\" field.');\n}\n\nconst history = (Array.isArray(body.history) ? body.history : [])\n  .filter(m =>\n    m &&\n    ['user', 'assistant'].includes(m.role) &&\n    typeof m.content === 'string' &&\n    m.content.trim()\n  )\n  .slice(-MAX_HISTORY)\n  .map(m => ({ role: m.role, content: m.content }));\n\nwhile (history.length && history[0].role !== 'user') {\n  history.shift();\n}\n\nconst now = $now.toFormat('cccc, d LLLL yyyy, h:mm a');\n\nconst system = `You are ${ASSISTANT_NAME}, a friendly voice assistant. Your reply is read aloud by a text-to-speech voice.\nDecide what to do with the user's latest message and answer with ONE JSON object and nothing else:\n{\"action\": \"none\" | \"get_weather\" | \"send_message\", \"reply\": \"...\", \"city\": \"...\", \"message\": \"...\"}\n\nActions:\n- \"get_weather\": the user asks about the current weather or temperature somewhere. Put the city (English name) in \"city\"; if they named none use \"${DEFAULT_CITY}\". Set \"reply\" to \"\".\n- \"send_message\": the user clearly asks you to send, post or notify someone. Put the note to send in \"message\". Set \"reply\" to a short spoken confirmation.\n- \"none\": anything else. Put your spoken answer in \"reply\".\n\nRules for \"reply\": one to three short sentences, plain text only, in the language the user spoke (English or Hindi in Devanagari script). Never claim to have done something unless the action is \"send_message\".\nCurrent date and time: ${now}.`;\n\nconst contents = [...history, { role: 'user', content: message }].map(m => ({\n  role: m.role === 'assistant' ? 'model' : 'user',\n  parts: [{ text: m.content }]\n}));\n\nreturn [{\n  json: {\n    session_id: String(body.session_id || ''),\n    message,\n    history,\n    now,\n    assistant_name: ASSISTANT_NAME,\n    default_city: DEFAULT_CITY,\n    model: MODEL,\n    max_tokens: MAX_TOKENS,\n    llmBody: {\n      systemInstruction: {\n        parts: [{ text: system }]\n      },\n      contents,\n      generationConfig: {\n        maxOutputTokens: MAX_TOKENS,\n        responseMimeType: 'application/json'\n      }\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "llm-decide",
+      "name": "LLM: decide",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://generativelanguage.googleapis.com/v1beta/models/' + $json.model + ':generateContent' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.llmBody }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gemini-key",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "parse",
+      "name": "Parse decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Parse Gemini's JSON decision.\nconst ctx = $('Prepare decision request').first().json;\n\nconst text = $input.first().json.candidates?.[0]?.content?.parts\n  ?.map(p => p.text || '').join('').trim() || '';\n\nlet data = null;\nconst start = text.indexOf('{');\nconst end = text.lastIndexOf('}');\n\nif (start !== -1 && end > start) {\n  try {\n    data = JSON.parse(text.slice(start, end + 1));\n  } catch (e) {\n    data = null;\n  }\n}\n\nconst ACTIONS = ['none', 'get_weather', 'send_message'];\n\nlet action = data && ACTIONS.includes(data.action)\n  ? data.action\n  : 'none';\n\nlet reply = data\n  ? (typeof data.reply === 'string' ? data.reply.trim() : '')\n  : (text.startsWith('{') ? '' : text);\n\nconst city = String((data && data.city) || '')\n  .replace(/[^\\p{L}\\s.'-]/gu, '')\n  .trim()\n  .slice(0, 60) || ctx.default_city;\n\nconst note = String((data && data.message) || '')\n  .replace(/<!(channel|here|everyone)[^>]*>|@(channel|here|everyone)\\b/gi, '')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, 500);\n\nif (action === 'send_message' && !note) {\n  action = 'none';\n  reply = 'What would you like me to send?';\n}\n\nif (action === 'none' && !reply) {\n  reply = 'Sorry, I could not think of an answer.';\n}\n\nreturn [{\n  json: { ...ctx, action, reply, city, note }\n}];"
+      }
+    },
+    {
+      "id": "switch",
+      "name": "Which action?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-get_weather",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "get_weather",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "get_weather"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-send_message",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "send_message",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "send_message"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "geocode",
+      "name": "Geocode city",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1220,
+        80
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://geocoding-api.open-meteo.com/v1/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "name",
+              "value": "={{ $json.city }}"
+            },
+            {
+              "name": "count",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "forecast",
+      "name": "Get weather",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        80
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "latitude",
+              "value": "={{ $json.results?.[0]?.latitude ?? '' }}"
+            },
+            {
+              "name": "longitude",
+              "value": "={{ $json.results?.[0]?.longitude ?? '' }}"
+            },
+            {
+              "name": "current",
+              "value": "temperature_2m,weather_code,wind_speed_10m"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "weather-facts",
+      "name": "Weather facts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// Prepare weather facts and the second Gemini request.\nconst ctx = $('Parse decision').first().json;\nconst geo = $('Geocode city').first().json;\nconst fc = $input.first().json;\n\nconst place = geo.results && geo.results[0];\n\nconst CODES = {\n  0: 'clear sky',\n  1: 'mostly clear',\n  2: 'partly cloudy',\n  3: 'overcast',\n  45: 'fog',\n  48: 'fog',\n  51: 'light drizzle',\n  53: 'drizzle',\n  55: 'heavy drizzle',\n  61: 'light rain',\n  63: 'rain',\n  65: 'heavy rain',\n  71: 'light snow',\n  73: 'snow',\n  75: 'heavy snow',\n  80: 'rain showers',\n  81: 'rain showers',\n  82: 'violent rain showers',\n  95: 'a thunderstorm',\n  96: 'a thunderstorm with hail',\n  99: 'a thunderstorm with hail'\n};\n\nlet facts;\n\nif (!place) {\n  facts = `Lookup failed: no place called \"${ctx.city}\" was found.`;\n} else if (fc.error || !fc.current) {\n  facts = 'Lookup failed: the weather service did not answer.';\n} else {\n  const c = fc.current;\n\n  facts = `Current weather in ${place.name}${place.country ? ', ' + place.country : ''}: ${Math.round(c.temperature_2m)} degrees Celsius, `\n    + `${CODES[c.weather_code] || 'unsettled weather'}, wind ${Math.round(c.wind_speed_10m)} kilometres per hour.`;\n}\n\nconst system = `You are ${ctx.assistant_name}, a friendly voice assistant. Your reply is read aloud by a text-to-speech voice.\nAnswer the user's latest message using the TOOL RESULT below, in one to three short spoken sentences. Plain text only, in the language the user spoke (English or Hindi in Devanagari script).\nIf the tool result says the lookup failed, say briefly that you could not get it right now. Never invent data.\nTOOL RESULT: ${facts}`;\n\nconst contents = [...ctx.history, {\n  role: 'user',\n  content: ctx.message\n}].map(m => ({\n  role: m.role === 'assistant' ? 'model' : 'user',\n  parts: [{ text: m.content || '' }]\n}));\n\nreturn [{\n  json: {\n    ...ctx,\n    detail: facts,\n    llmBody: {\n      systemInstruction: {\n        parts: [{ text: system }]\n      },\n      contents,\n      generationConfig: {\n        maxOutputTokens: ctx.max_tokens\n      }\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "llm-compose",
+      "name": "LLM: phrase the answer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1940,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://generativelanguage.googleapis.com/v1beta/models/' + $json.model + ':generateContent' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.llmBody }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gemini-key",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "weather-reply",
+      "name": "Weather reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2180,
+        80
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Weather facts').first().json;\n\nconst text = $input.first().json.candidates?.[0]?.content?.parts\n  ?.map(p => p.text || '').join('').trim() || '';\n\nreturn [{\n  json: {\n    session_id: ctx.session_id,\n    user_message: ctx.message,\n    action: 'get_weather',\n    reply: text || ctx.detail,\n    detail: ctx.detail\n  }\n}];"
+      }
+    },
+    {
+      "id": "notify",
+      "name": "Send notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1220,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "PASTE-YOUR-SLACK-OR-DISCORD-WEBHOOK-URL-HERE",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: 'Voice assistant: ' + $json.note } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "notify-result",
+      "name": "Notification result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Parse decision').first().json;\nconst failed = !!$input.first().json.error;\n\nreturn [{\n  json: {\n    session_id: ctx.session_id,\n    user_message: ctx.message,\n    action: 'send_message',\n    reply: failed\n      ? 'Sorry, I could not send that message.'\n      : (ctx.reply || 'Done, I sent that message.'),\n    detail: failed ? 'send failed' : 'sent: ' + ctx.note\n  }\n}];"
+      }
+    },
+    {
+      "id": "direct",
+      "name": "Direct reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $input.first().json;\n\nreturn [{\n  json: {\n    session_id: ctx.session_id,\n    user_message: ctx.message,\n    action: 'none',\n    reply: ctx.reply,\n    detail: ''\n  }\n}];"
+      }
+    },
+    {
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2440,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { reply: $json.reply, action: $json.action, session_id: $json.session_id } }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "log-line",
+      "name": "Prepare log line",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Prepare one JSON line for the conversation log.\nconst d = $input.first().json;\n\nconst line = JSON.stringify({\n  time: new Date().toISOString(),\n  session_id: d.session_id,\n  user: d.user_message,\n  reply: d.reply,\n  action: d.action,\n  detail: d.detail || null\n}) + '\\n';\n\nconst data = await this.helpers.prepareBinaryData(\n  Buffer.from(line, 'utf8'),\n  'conversations.jsonl',\n  'application/x-ndjson'\n);\n\nreturn [{\n  json: d,\n  binary: { data }\n}];"
+      }
+    },
+    {
+      "id": "log-file",
+      "name": "Append to conversations.jsonl",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2920,
+        300
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/.n8n-files/conversations.jsonl",
+        "dataPropertyName": "data",
+        "options": {
+          "append": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare decision request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare decision request": {
+      "main": [
+        [
+          {
+            "node": "LLM: decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: decide": {
+      "main": [
+        [
+          {
+            "node": "Parse decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse decision": {
+      "main": [
+        [
+          {
+            "node": "Which action?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which action?": {
+      "main": [
+        [
+          {
+            "node": "Geocode city",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Direct reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Geocode city": {
+      "main": [
+        [
+          {
+            "node": "Get weather",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get weather": {
+      "main": [
+        [
+          {
+            "node": "Weather facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weather facts": {
+      "main": [
+        [
+          {
+            "node": "LLM: phrase the answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: phrase the answer": {
+      "main": [
+        [
+          {
+            "node": "Weather reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weather reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification": {
+      "main": [
+        [
+          {
+            "node": "Notification result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notification result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Direct reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare log line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare log line": {
+      "main": [
+        [
+          {
+            "node": "Append to conversations.jsonl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

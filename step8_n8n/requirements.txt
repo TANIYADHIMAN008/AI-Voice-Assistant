@@ -1,0 +1,8 @@
+requests>=2.31
+# the API itself (step 7) needs: pip install -r ../step7_api/requirements.txt
+# optional, only for voice_client.py with a microphone:
+SpeechRecognition>=3.10
+PyAudio>=0.2.14
+pygame>=2.5
+# tests
+pytest>=8.0
