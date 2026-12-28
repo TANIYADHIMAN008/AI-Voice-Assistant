@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Voice Assistant</h1>
+      <span id="connection" class="pill" title="Connection to the server">connecting…</span>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <form id="apikey-row" class="apikey" hidden>
+      <label for="apikey">API key</label>
+      <input id="apikey" type="password" autocomplete="off" placeholder="The server asks for a key">
+      <button type="submit">Connect</button>
+    </form>
+
+    <section id="conversation" class="conversation" aria-live="polite" aria-label="Conversation">
+      <p class="empty">Click the microphone and speak, or type below.<br>
+        Try: <em>“What is the weather in Mumbai?”</em> · <em>“Send a message to my team that I will be late”</em></p>
+    </section>
+
+    <div class="controls">
+      <div class="mic-wrap">
+        <button id="mic" class="mic" type="button" aria-label="Start recording">
+          <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor"
+            d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2z"/></svg>
+        </button>
+        <div id="level" class="level" aria-hidden="true"><span></span></div>
+      </div>
+      <div id="status" class="status" role="status">Ready</div>
+    </div>
+
+    <form id="text-form" class="text-form">
+      <label for="text-input" class="sr-only">Type a message</label>
+      <input id="text-input" type="text" autocomplete="off" maxlength="2000" placeholder="…or type a message">
+      <button type="submit">Send</button>
+    </form>
+
+    <details class="options">
+      <summary>Options</summary>
+      <label>Language I speak
+        <select id="language"><option value="en">English</option><option value="hi">हिन्दी (Hindi)</option></select>
+      </label>
+      <label><input id="speak" type="checkbox" checked> Speak the replies</label>
+      <label><input id="autostop" type="checkbox" checked> Stop recording when I stop talking</label>
+      <label><input id="captions" type="checkbox" checked> Live captions while I speak
+        <small>(Chrome/Edge only; the browser sends your voice to its own speech service for this preview)</small></label>
+      <button id="reset" type="button">New conversation</button>
+    </details>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

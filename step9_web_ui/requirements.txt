@@ -1,0 +1,7 @@
+# Step 9 needs no new libraries beyond steps 7 and 8:
+#   pip install -r ../step7_api/requirements.txt -r ../step8_n8n/requirements.txt
+# (uvicorn[standard] from step 7 provides the WebSocket support)
+uvicorn[standard]>=0.29
+# tests
+pytest>=8.0
+httpx>=0.27
