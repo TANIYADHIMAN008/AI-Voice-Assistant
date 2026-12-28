@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+httpx
+twilio
+gtts
+python-dotenv
+python-multipart
+websockets
+pyaudio
+pytest
